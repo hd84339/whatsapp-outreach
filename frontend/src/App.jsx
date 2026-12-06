@@ -17,10 +17,15 @@ function App() {
   const [inboxMessages, setInboxMessages] = useState([]);
   const [botStatus, setBotStatus] = useState('starting');
   const [qrCode, setQrCode] = useState('');
+  const [aiModeEnabled, setAiModeEnabled] = useState(false);
+  const [aiSystemPrompt, setAiSystemPrompt] = useState('');
+  const [geminiConfigured, setGeminiConfigured] = useState(true);
+  const [aiPromptSaved, setAiPromptSaved] = useState('');
   // Load contacts from DB on mount
   useEffect(() => {
     fetchContacts();
     fetchInbox();
+    fetchAiMode();
     // Auto-refresh inbox every 5 seconds
     const inboxInterval = setInterval(fetchInbox, 5000);
     
@@ -51,6 +56,50 @@ function App() {
       setInboxMessages(data);
     } catch (error) {
       console.error("Failed to load inbox:", error);
+    }
+  };
+
+  const fetchAiMode = async () => {
+    try {
+      const response = await fetch("http://localhost:8000/ai-mode");
+      const data = await response.json();
+      setAiModeEnabled(Boolean(data.enabled));
+      setAiSystemPrompt(data.system_prompt || "");
+      setGeminiConfigured(Boolean(data.gemini_configured));
+    } catch (error) {
+      console.error("Failed to load AI mode settings:", error);
+    }
+  };
+
+  const toggleAiMode = async () => {
+    const nextState = !aiModeEnabled;
+    try {
+      const response = await fetch("http://localhost:8000/ai-mode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: nextState }),
+      });
+      const data = await response.json();
+      setAiModeEnabled(Boolean(data.enabled));
+      setGeminiConfigured(Boolean(data.gemini_configured));
+    } catch (error) {
+      alert("Failed to update AI Auto-Reply Mode. Make sure the backend is running on port 8000.");
+    }
+  };
+
+  const saveAiInstructions = async () => {
+    try {
+      const response = await fetch("http://localhost:8000/ai-mode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ system_prompt: aiSystemPrompt }),
+      });
+      const data = await response.json();
+      setAiSystemPrompt(data.system_prompt || "");
+      setAiPromptSaved("Saved!");
+      setTimeout(() => setAiPromptSaved(""), 2500);
+    } catch (error) {
+      alert("Failed to save AI instructions.");
     }
   };
 
@@ -208,6 +257,40 @@ function App() {
           )}
         </div>
 
+        {/* AI Auto-Reply Mode Banner */}
+        <div className={`ai-mode-banner ${aiModeEnabled ? 'active' : ''}`}>
+          <div>
+            <h3 style={{ margin: 0, color: aiModeEnabled ? 'var(--accent-primary)' : 'var(--text-primary)' }}>
+              {aiModeEnabled ? '🤖 AI Auto-Reply Mode: ON' : '⏸️ AI Auto-Reply Mode: OFF'}
+            </h3>
+            <p style={{ margin: '0.25rem 0 0', fontSize: '0.9rem' }}>
+              {aiModeEnabled
+                ? 'Gemini is automatically replying to all incoming direct WhatsApp messages.'
+                : 'Turn ON to let Gemini automatically reply to incoming WhatsApp messages.'}
+            </p>
+            {!geminiConfigured && (
+              <p style={{ margin: '0.35rem 0 0', fontSize: '0.85rem', color: '#ff9f43' }}>
+                ⚠️ GEMINI_API_KEY is missing in backend/.env — add it to send automatic replies.
+              </p>
+            )}
+          </div>
+
+          <button
+            type="button"
+            className="toggle-switch"
+            onClick={toggleAiMode}
+            style={{ background: 'transparent', border: 'none', color: 'var(--text-primary)' }}
+            aria-pressed={aiModeEnabled}
+          >
+            <span style={{ fontWeight: 600, fontSize: '0.95rem' }}>
+              {aiModeEnabled ? 'Active' : 'Off'}
+            </span>
+            <span className={`toggle-track ${aiModeEnabled ? 'on' : ''}`}>
+              <span className="toggle-thumb" />
+            </span>
+          </button>
+        </div>
+
         {/* Navigation Tabs */}
         <div style={{ display: 'flex', gap: '10px', marginBottom: '2rem', borderBottom: '1px solid var(--glass-border)', paddingBottom: '1rem' }}>
           <button className={activeTab === 'contacts' ? 'btn-primary' : 'btn-outline'} onClick={() => setActiveTab('contacts')} style={{ width: 'auto', marginTop: 0 }}>
@@ -312,24 +395,63 @@ function App() {
             {inboxMessages.length === 0 ? (
               <span style={{ color: 'var(--text-secondary)', display: 'flex', justifyContent: 'center', marginTop: '2rem' }}>No new messages yet.</span>
             ) : (
-              inboxMessages.map((msg) => (
-                <div key={msg.id} className="contact-item" style={{ flexDirection: 'column', alignItems: 'flex-start', background: 'var(--input-bg)' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', marginBottom: '0.5rem' }}>
-                    <span style={{ fontWeight: '600', color: 'var(--accent-primary)' }}>{msg.sender_name} <span style={{ color: 'var(--text-secondary)', fontSize: '0.9em', fontWeight: 'normal' }}>({msg.sender_phone})</span></span>
-                    <span style={{ color: 'var(--text-secondary)', fontSize: '0.85em' }}>{msg.timestamp}</span>
+              inboxMessages.map((msg) => {
+                const isAiReply = msg.direction === 'outgoing' || msg.is_ai_reply === 1;
+                return (
+                  <div
+                    key={msg.id}
+                    className="contact-item"
+                    style={{
+                      flexDirection: 'column',
+                      alignItems: 'flex-start',
+                      background: isAiReply ? 'rgba(16, 185, 129, 0.08)' : 'var(--input-bg)',
+                      borderColor: isAiReply ? 'rgba(16, 185, 129, 0.35)' : 'var(--glass-border)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', marginBottom: '0.5rem', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      <span style={{ fontWeight: '600', color: 'var(--accent-primary)', display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                        {isAiReply && <span className="ai-badge">🤖 AI Auto-Reply</span>}
+                        <span>{isAiReply ? `To: ${msg.sender_name}` : msg.sender_name}</span>
+                        <span style={{ color: 'var(--text-secondary)', fontSize: '0.9em', fontWeight: 'normal' }}>({msg.sender_phone})</span>
+                      </span>
+                      <span style={{ color: 'var(--text-secondary)', fontSize: '0.85em' }}>{msg.timestamp}</span>
+                    </div>
+                    <div style={{ whiteSpace: 'pre-wrap', lineHeight: '1.4' }}>{msg.text}</div>
                   </div>
-                  <div style={{ whiteSpace: 'pre-wrap', lineHeight: '1.4' }}>{msg.text}</div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>
       )}
 
       {activeTab === 'ai' && (
-        <div className="glass-panel" style={{ display: 'flex', flexDirection: 'column', height: '600px' }}>
-          <h2>✨ AI Assistant (Gemini)</h2>
-          <p>Talk to Gemini to manage your dashboard naturally. Try saying: "Add 9876543210 to my contacts" or "Send a hello message to 9876543210".</p>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+          <div className="glass-panel">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
+              <h3 style={{ margin: 0 }}>🤖 AI Auto-Reply Persona & Rules</h3>
+              {aiPromptSaved && (
+                <span style={{ color: 'var(--accent-primary)', fontWeight: 600, fontSize: '0.9rem' }}>✅ {aiPromptSaved}</span>
+              )}
+            </div>
+            <p style={{ marginBottom: '0.75rem' }}>
+              Customize how Gemini replies automatically when AI Auto-Reply Mode is ON (e.g., your business details, tone, pricing info, or language).
+            </p>
+            <textarea
+              className="input-area"
+              style={{ minHeight: '90px', marginBottom: '0.75rem' }}
+              value={aiSystemPrompt}
+              onChange={(e) => setAiSystemPrompt(e.target.value)}
+              placeholder="Describe how your AI should reply to incoming messages..."
+            />
+            <button className="btn-secondary" onClick={saveAiInstructions}>
+              💾 Save Auto-Reply Instructions
+            </button>
+          </div>
+
+          <div className="glass-panel" style={{ display: 'flex', flexDirection: 'column', height: '520px' }}>
+            <h2>✨ AI Assistant (Gemini)</h2>
+            <p>Talk to Gemini to manage your dashboard naturally. Try saying: "Add 9876543210 to my contacts" or "Send a hello message to 9876543210".</p>
           
           <div style={{ flex: 1, backgroundColor: 'var(--input-bg)', borderRadius: '12px', padding: '1.5rem', display: 'flex', flexDirection: 'column', overflowY: 'auto', marginBottom: '1rem', gap: '1rem' }}>
              {chatHistory.map((msg, i) => (
@@ -361,6 +483,7 @@ function App() {
               <button className="btn-primary" style={{ width: 'auto', margin: 0 }} onClick={handleChatSubmit}>
                   Send
               </button>
+          </div>
           </div>
         </div>
       )}
